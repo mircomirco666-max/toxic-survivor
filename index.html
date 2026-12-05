@@ -712,7 +712,7 @@ A.setMuto = function(m) { A.muto = m; if (A.master) A.master.gain.setTargetAtTim
 
 // ---------------------------------------------------------------- generatore casuale deterministico (la stessa composizione a ogni render)
 function rng(seme) { let a = seme >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function curvaCrush(passi) { const n = 256, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.round(x * passi) / passi; } return c; }
+const curve = {}; function curvaCrush(passi) { if (curve[passi]) return curve[passi]; const n = 256, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.round(x * passi) / passi; } curve[passi] = c; return c; }
 const bufRumore = new Map();
 function rumore(ctx) { let b = bufRumore.get(ctx); if (b) return b; b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = b.getChannelData(0); const r = rng(7); for (let i = 0; i < d.length; i++) d[i] = r() * 2 - 1; bufRumore.set(ctx, b); return b; }
 
@@ -967,8 +967,8 @@ const ultimoSfx = {}; let recenti = [];
 A.sfx = function(nome, forza) {
   if (!A.ctx || A.muto || A.ctx.state !== 'running') return;
   const ctx = A.ctx, t = ctx.currentTime, out = A.sfxBus;
-  if (ultimoSfx[nome] && t - ultimoSfx[nome] < 0.05) return; ultimoSfx[nome] = t;
-  recenti = recenti.filter(x => t - x < 0.1); if (recenti.length > 14) return; recenti.push(t);   // tetto: 14 effetti ogni 100 ms
+  if (ultimoSfx[nome] && t - ultimoSfx[nome] < (nome === 'colpo' || nome === 'mossa' || nome === 'gemma' ? 0.09 : 0.05)) return; ultimoSfx[nome] = t;
+  recenti = recenti.filter(x => t - x < 0.1); if (recenti.length > 8) return; recenti.push(t);   // tetto: 14 effetti ogni 100 ms
   const j = 1 + (Math.random() - 0.5) * 0.08, k = forza == null ? 1 : forza;   // leggera variazione di intonazione a ogni colpo
   const tono = (f0, f1, dur, tipo, g, rit) => { const t0 = t + (rit || 0); const o = ctx.createOscillator(); o.type = tipo; o.frequency.setValueAtTime(f0 * j, t0); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1 * j), t0 + dur); const e = ctx.createGain(); e.gain.setValueAtTime(g * k, t0); e.gain.exponentialRampToValueAtTime(0.001, t0 + dur); o.connect(e); e.connect(out); o.start(t0); o.stop(t0 + dur + 0.01); };
   const r = Math.random, gl = (t0, dur, g) => vGlitch(ctx, out, t0, dur, g * k, r);
@@ -1232,10 +1232,10 @@ function attacca(e, t) { e.attacco = t; e.attaccoT = t; }
 function tile(ctx, atl, nome, x, y, sc) { const f = AS[atl].frames[nome]; if (!f) return; sc = sc || 2; ctx.drawImage(IMG[atl], f[0], f[1], f[2], f[3], x, y, f[2] * sc, f[3] * sc); }
 
 // ---------------------------------------------------------------- testo e riquadri
-function font(ctx, px, got) { ctx.font = px + 'px ' + (got ? FONT_GOT : FONT); ctx.textBaseline = 'top'; }
+function font(ctx, px, got) { const f = px + 'px ' + (got ? FONT_GOT : FONT); if (ctx.__f !== f || ctx.font.indexOf(px + 'px') !== 0) { ctx.font = f; ctx.__f = f; } ctx.textBaseline = 'top'; }
 function testo(ctx, s, x, y, px, col, opz) { opz = opz || {}; font(ctx, px, opz.got);
-  // il testo si rimpicciolisce per stare nello spazio disponibile
-  { const max = opz.max || SW - 16; let w = ctx.measureText(s).width; if (w > max && px > 9) { px = Math.max(9, Math.floor(px * max / w)); font(ctx, px, opz.got); } }
+  // il testo si rimpicciolisce per stare nello spazio disponibile (misura vera solo se la stima dice che potrebbe non starci)
+  { const max = opz.max || SW - 16; if (s.length * px * (opz.got ? 0.75 : 0.5) > max * 0.85) { const w = ctx.measureText(s).width; if (w > max && px > 9) { px = Math.max(9, Math.floor(px * max / w)); font(ctx, px, opz.got); } } }
   ctx.textAlign = opz.al || 'left'; ctx.fillStyle = col; ctx.fillText(s, x, y); ctx.textAlign = 'left'; }
 function arr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.lineTo(x + w, y + r); ctx.lineTo(x + w, y + h - r); ctx.lineTo(x + w - r, y + h); ctx.lineTo(x + r, y + h); ctx.lineTo(x, y + h - r); ctx.lineTo(x, y + r); ctx.closePath(); }
 function riquadro(ctx, p, x, y, w, h, r) { r = r == null ? 8 : r; ctx.fillStyle = p.bordo; arr(ctx, x, y, w, h, r); ctx.fill(); ctx.fillStyle = p.box; arr(ctx, x + 3, y + 3, w - 6, h - 6, Math.max(0, r - 3)); ctx.fill(); }
@@ -1449,7 +1449,7 @@ function eseguiParte(m, id, dt, bonus, idx) {
     const base = R.orbAng + idx * 0.9;
     for (let i = 0; i < v.n; i++) {
       const a = base + i * TAU / v.n, ox = p.x + Math.cos(a) * v.r, oy = p.y - 8 + Math.sin(a) * v.r * 0.8;
-      if (G.qualita > 0.5 && rnd() < 0.5) R.part.push({ x: ox, y: oy, vx: 0, vy: 0, t: 0.18, col: S.COLORE_TIPO[tipo], g: 0, piccolo: true });
+      if (G.qualita > 0.5 && rnd() < 0.2 && R.part.length < 300) R.part.push({ x: ox, y: oy, vx: 0, vy: 0, t: 0.18, col: S.COLORE_TIPO[tipo], g: 0, piccolo: true });
       perNemiciVicini(ox, oy, 16, e => { if ((e.cdOrb || 0) <= 0) { e.cdOrb = v.cdColpo * rq; colpisci(e, dmgBase, tipo, Math.cos(a) * 40, Math.sin(a) * 40); } });
     }
     return;
@@ -1516,7 +1516,7 @@ function colpisci(e, dmg, tipo, kx, ky, silenzioso) {
   if (!e.boss) { const kk = e.taglia === 'gigante' ? 0.06 : e.taglia === 'grosso' ? 0.2 : e.taglia === 'sciame' ? 0.6 : 0.35; e.kx = (e.kx || 0) + kx * kk; e.ky = (e.ky || 0) + ky * kk; }
   const s = sprite(e.n, versione(), e.sc);
   if (s && G.qualita > 0.5) for (let i = 0; i < 2; i++) R.part.push({ x: e.x + (rnd() - 0.5) * 10, y: e.y - e.h * 0.5, vx: (rnd() - 0.5) * 120 + kx * 0.3, vy: -40 - rnd() * 80, t: 0.4, col: s.colore, g: 400 });
-  if (SAVE.opz.numeri && R.numeri.length < 60) { // un numero per bersaglio ogni 0.15 s: si sommano
+  if (SAVE.opz.numeri && R.numeri.length < 28) { // un numero per bersaglio ogni 0.15 s: si sommano
     const ult = R.numeri.find(n => n.e === e && n.t > 0.55); if (ult) { ult.v += d; ult.t = 0.7; if (eff > 1) ult.big = true; } else R.numeri.push({ e, x: e.x + (rnd() - 0.5) * 12, y: e.y - e.h * 0.8, v: d, t: 0.7, t0: 0.7, col: eff > 1 ? '#9bbf3a' : eff < 1 ? '#8a8478' : '#fff', big: eff > 1 });
   }
   if (!silenzioso) T.audio.sfx('colpo');
@@ -2017,7 +2017,7 @@ function aggiornaRun(dt) {
   aggiornaParticelle(dt);
 }
 function aggiornaParticelle(dt) {
-  if (R.part.length > 600) R.part.splice(0, R.part.length - 600);
+  if (R.part.length > 400) R.part.splice(0, R.part.length - 400);
   for (let i = R.part.length - 1; i >= 0; i--) { const q = R.part[i]; q.t -= dt; q.x += q.vx * dt; q.y += q.vy * dt; if (q.g) q.vy += q.g * dt; if (q.t <= 0) R.part.splice(i, 1); }
   for (let i = R.puffs.length - 1; i >= 0; i--) { const q = R.puffs[i]; q.t += dt; q.y -= 10 * dt; if (q.t >= q.dur) R.puffs.splice(i, 1); }
   for (let i = R.stelle.length - 1; i >= 0; i--) { const q = R.stelle[i]; q.t += dt; if (q.t >= q.dur) R.stelle.splice(i, 1); }
@@ -2110,7 +2110,7 @@ function disegnaEntita(ctx, cx, cy) {
       if (p.levelT > 0) { ctx.save(); ctx.globalAlpha = p.levelT * 0.6; ctx.fillStyle = '#9bbf3a'; ctx.beginPath(); ctx.ellipse(p.x - cx, p.y - cy - 2, 24 * (1.4 - p.levelT * 0.4), 9, 0, 0, TAU); ctx.fill(); ctx.restore(); }
       if (buff('gigante') || buff('stella')) {
         const k = buff('gigante') ? 1.5 : 1, f = AS[atlP].frames[p.dir + p.frame];
-        if (buff('stella') && Math.floor(G.t / 60) % 2) { const cols = ['#f0d060', '#ff5a3c', '#00d9ff', '#c070ff']; const c = document.createElement('canvas'); c.width = f[2]; c.height = f[3]; const gg = c.getContext('2d'); gg.drawImage(IMG[atlP], f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]); ctx.drawImage(tinta(c, cols[Math.floor(G.t / 120) % 4]), Math.round(p.x - cx - 16 * k), Math.round(p.y - cy - 40 * k + resp), 32 * k, 40 * k); }
+        if (buff('stella') && Math.floor(G.t / 60) % 2) { const cols = ['#f0d060', '#ff5a3c', '#00d9ff', '#c070ff']; const kc = p.dir + p.frame + cols[Math.floor(G.t / 120) % 4]; if (!R.cacheStella) R.cacheStella = {}; if (!R.cacheStella[kc]) { const c = document.createElement('canvas'); c.width = f[2]; c.height = f[3]; c.getContext('2d').drawImage(IMG[atlP], f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]); R.cacheStella[kc] = tinta(c, cols[Math.floor(G.t / 120) % 4]); } ctx.drawImage(R.cacheStella[kc], Math.round(p.x - cx - 16 * k), Math.round(p.y - cy - 40 * k + resp), 32 * k, 40 * k); }
         else ctx.drawImage(IMG[atlP], f[0], f[1], f[2], f[3], Math.round(p.x - cx - 16 * k), Math.round(p.y - cy - 40 * k + resp), f[2] * k, f[3] * k);
         if (buff('stella') && G.qualita > 0.5 && rnd() < 0.5) stella(p.x + (rnd() - 0.5) * 30, p.y - rnd() * 40, 6, '#f0d060');
       } else tile(ctx, atlP, p.dir + p.frame, Math.round(p.x - cx - 16), Math.round(p.y - cy - 40 + resp), 1);
@@ -2722,7 +2722,7 @@ function disegnaOpzioni(ctx, pl) {
 }
 function ridimensiona() {
   // Scala intera P tra pixel logici e pixel reali dello schermo: niente sfocature ne' pixel di larghezza diversa.
-  const dpr = window.devicePixelRatio || 1, vw = window.innerWidth, vh = window.innerHeight, dw = Math.round(vw * dpr), dh = Math.round(vh * dpr);
+  const dpr = Math.min(2, window.devicePixelRatio || 1), vw = window.innerWidth, vh = window.innerHeight, dw = Math.round(vw * dpr), dh = Math.round(vh * dpr);
   PX = dw >= dh ? Math.max(1, Math.floor(Math.min(dw / 640, dh / 380))) : Math.max(1, Math.floor(Math.min(dw / 380, dh / 800)));   // interfaccia: orizzontale ~640x380, verticale ~560x900 pixel logici
   SWF = Math.ceil(dw / PX); SHF = Math.ceil(dh / PX);
   // margini sicuri di iPhone (notch, isola, barra home): l'interfaccia sta dentro, il mondo resta a tutto schermo
