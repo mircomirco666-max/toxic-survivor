@@ -686,7 +686,8 @@ A.avvia = function() {
   if (A.ctx) { riprendi(); sbloccaIOS(); if (A.temaRichiesto && !A.tema) A.suona(A.temaRichiesto); return; }
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
-    A.ctx = new AC();
+    // 'playback': buffer audio piu' grande, il telefono ha piu' margine e la musica non si interrompe quando il gioco e' sotto sforzo
+    try { A.ctx = new AC({ latencyHint: 'playback' }); } catch (e) { A.ctx = new AC(); }
     A.master = A.ctx.createGain(); A.master.gain.value = A.muto ? 0 : 0.6; A.master.connect(A.ctx.destination);
     A.lp = A.ctx.createBiquadFilter(); A.lp.type = 'lowpass'; A.lp.frequency.value = 6000; A.lp.connect(A.master);
     A.bus = A.ctx.createGain(); A.bus.gain.value = 1; A.bus.connect(A.lp);
@@ -964,11 +965,15 @@ A.ferma = function() { A.tema = null; A.temaRichiesto = null; A.serie++; if (A.c
 
 // ---------------------------------------------------------------- effetti (sintesi dal vivo, brevi)
 const ultimoSfx = {}; let recenti = [];
+const LEGGERI = new Set(['colpo', 'mossa', 'gemma', 'tick', 'scintilla', 'poof', 'ko', 'passo', 'sputo', 'miccia', 'moneta']);
 A.sfx = function(nome, forza) {
   if (!A.ctx || A.muto || A.ctx.state !== 'running') return;
   const ctx = A.ctx, t = ctx.currentTime, out = A.sfxBus;
   if (ultimoSfx[nome] && t - ultimoSfx[nome] < (nome === 'colpo' || nome === 'mossa' || nome === 'gemma' ? 0.09 : 0.05)) return; ultimoSfx[nome] = t;
-  recenti = recenti.filter(x => t - x < 0.1); if (recenti.length > 8) return; recenti.push(t);   // tetto: 14 effetti ogni 100 ms
+  // tetto sulle voci: al massimo 6 effetti che suonano insieme (ogni effetto tiene occupato il motore audio per ~0,3 s);
+  // gli effetti di gioco ripetuti cedono il posto, quelli importanti passano sempre
+  const importante = !LEGGERI.has(nome); recenti = recenti.filter(x => x > t);
+  if (recenti.length >= (importante ? 10 : 6)) return; recenti.push(t + (importante ? 0.5 : 0.25));   // tetto: 14 effetti ogni 100 ms
   const j = 1 + (Math.random() - 0.5) * 0.08, k = forza == null ? 1 : forza;   // leggera variazione di intonazione a ogni colpo
   const tono = (f0, f1, dur, tipo, g, rit) => { const t0 = t + (rit || 0); const o = ctx.createOscillator(); o.type = tipo; o.frequency.setValueAtTime(f0 * j, t0); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1 * j), t0 + dur); const e = ctx.createGain(); e.gain.setValueAtTime(g * k, t0); e.gain.exponentialRampToValueAtTime(0.001, t0 + dur); o.connect(e); e.connect(out); o.start(t0); o.stop(t0 + dur + 0.01); };
   const r = Math.random, gl = (t0, dur, g) => vGlitch(ctx, out, t0, dur, g * k, r);
@@ -980,11 +985,11 @@ A.sfx = function(nome, forza) {
     case 'no': tono(300, 200, 0.12, 'square', 0.08); break;
     case 'pausa': tono(500, 250, 0.15, 'square', 0.06); break;
     case 'tick': tono(1200, 1000, 0.03, 'square', 0.03); break;
-    case 'colpo': gl(t, 0.08, 0.35); tono(260, 70, 0.14, 'sawtooth', 0.16); break;
+    case 'colpo': tono(260, 70, 0.1, 'square', 0.12); break;
     case 'colpo_forte': gl(t, 0.16, 0.6); tono(300, 40, 0.3, 'sawtooth', 0.3); vKick(ctx, out, t, 0.5); break;
     case 'scintilla': tono(2400, 3200, 0.04, 'square', 0.03); break;
     case 'spawn': tono(120, 420, 0.12, 'triangle', 0.06); vHat(ctx, out, t, 0.05, false); break;
-    case 'poof': vHat(ctx, out, t, 0.12, true); tono(400, 120, 0.12, 'triangle', 0.08); break;
+    case 'poof': tono(400, 120, 0.1, 'triangle', 0.08); break;
     case 'salto': tono(220, 660, 0.14, 'square', 0.06); break;
     case 'atterra': vKick(ctx, out, t, 0.45); gl(t, 0.05, 0.3); break;
     case 'stordito': [660, 880, 660, 880].forEach((f, i) => tono(f, f, 0.08, 'square', 0.05, i * 0.11)); break;
@@ -993,7 +998,7 @@ A.sfx = function(nome, forza) {
     case 'raccolta': campana(1568, 0.5, 0.07); campana(2093, 0.6, 0.06, 0.06); break;
     case 'fiala': tono(500, 1200, 0.15, 'triangle', 0.12); break;
     case 'scossa': tono(400, 300, 0.08, 'square', 0.1); break;
-    case 'ko': tono(380, 40, 0.4, 'sawtooth', 0.18); vHat(ctx, out, t, 0.1, true); break;
+    case 'ko': tono(380, 40, 0.3, 'sawtooth', 0.15); break;
     case 'livello': [523, 659, 784, 1046].forEach((f, i) => campana(f, 0.6, 0.08, i * 0.09)); gl(t + 0.3, 0.08, 0.2); break;
     case 'cura': tono(600, 900, 0.3, 'sine', 0.1); campana(1200, 0.8, 0.05, 0.1); break;
     case 'mossa': tono(900, 500, 0.04, 'square', 0.02); break;
@@ -1300,7 +1305,7 @@ function nuovaRun() {
   for (let i = 0; i < 200 && !S.libera(R.bioma.base, R.seme, p.x, p.y, 12); i++) p.x += 32;
   S.svuotaMondo(); SAVE.run++; salva();
   for (let i = 0; i < 36; i++) R.amb.push({ x: rnd() * SW, y: rnd() * SH, v: 8 + rnd() * 20, f: rnd() * TAU, s: 1 + (rnd() < 0.3 ? 1 : 0) });
-  G.stato = 'gioco'; T.audio.suona(R.bioma.musica); T.audio.setCupo(0); T.audio.prepara('battaglia'); preriscalda(versione());
+  G.stato = 'gioco'; T.audio.suona(R.bioma.musica); T.audio.setCupo(0); preriscalda(versione());
   avviso(R.bioma.nome + '. Sopravvivi fino alla Falce: ' + mmss(S.FALCE_T) + '.');
   for (let i = 0; i < S.SPAWN_INIZIALE; i++) creaNemico(0, null, false, 380);
 }
@@ -1625,6 +1630,7 @@ function aggiornaSpawn(dt) {
   }
   if (R.bossIdx < S.BOSS.length && !inBoss && R.t >= S.BOSS[R.bossIdx].t) avviaBoss();
   if (!R.falce && R.t >= S.FALCE_T && !inBoss) avviaFalce();
+  if (R.t >= 12 && !R.battPrep) { R.battPrep = true; T.audio.prepara('battaglia'); }   // a inizio partita c'e' poca azione: momento giusto per preparare il tema del boss
   if (!R.falce && R.t >= S.FALCE_T - 60 && !R.falcePreparata) { R.falcePreparata = true; T.audio.prepara('falce'); }
 }
 function direzione(a) { a = ((a % TAU) + TAU) % TAU; return a < Math.PI / 4 || a > 7 * Math.PI / 4 ? 'est' : a < 3 * Math.PI / 4 ? 'sud' : a < 5 * Math.PI / 4 ? 'ovest' : 'nord'; }
@@ -2680,7 +2686,7 @@ function mostraTitolo() {
   };
   G.titoloInput = ev => { if (ev === 'su') { sel = (sel + voci.length - 1) % voci.length; render(); T.audio.sfx('menu'); } else if (ev === 'giu') { sel = (sel + 1) % voci.length; render(); T.audio.sfx('menu'); } else if (ev === 'a') scegli(); };
   ul.onclick = e => { const li = e.target.closest('li'); if (!li) return; primoInput(); sel = +li.dataset.i; render(); scegli(); };
-  T.audio.suona('titolo');
+  T.audio.suona('titolo'); setTimeout(() => { if (G.stato === 'titolo') T.audio.prepara('battaglia'); }, 4000);   // il tema del boss si prepara mentre sei nel titolo, non durante la partita
 }
 let ultimo = 0, contaFps = 0, tFps = 0;
 let erroriDiFila = 0;
